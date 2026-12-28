@@ -147,6 +147,9 @@ struct RootView: View {
                 .page()
                 .navigationDestination(for: Route.self, destination: destination)
         }
+        .overlay(alignment: .bottom) {
+            DownloadProgressView()
+        }
         .tint(.ink)
         .hostsLogin()
         .preferredColorScheme(Appearance(rawValue: appearance)?.scheme)

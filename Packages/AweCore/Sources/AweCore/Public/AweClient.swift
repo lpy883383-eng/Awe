@@ -383,20 +383,71 @@ public final class AweClient {
 
     /// 下到临时目录，给「保存到相册」用。图集返回多张图，视频返回一个文件
     public func download(_ post: Post) async throws -> (files: [URL], isVideo: Bool) {
-        let sources = post.isGallery ? post.images : [post.raw.play.flatMap(URL.init(string:))].compactMap { $0 }
+        try await download(post, progress: nil)
+    }
+
+    /// 下载作品并报告 0...1 的整体进度。
+    public func download(_ post: Post, progress: (@Sendable (Double) -> Void)?) async throws -> (files: [URL], isVideo: Bool) {
+        let customAPI = try DownloadAPIProfileStore.current()
+        return try await download(post, customAPI: customAPI, progress: progress)
+    }
+
+    /// 强制使用原生接口下载作品，不受当前默认解析接口影响。
+    public func downloadNative(_ post: Post, progress: (@Sendable (Double) -> Void)?) async throws -> (files: [URL], isVideo: Bool) {
+        try await download(post, customAPI: nil, progress: progress)
+    }
+
+    /// 强制使用用户配置的默认解析接口下载作品。
+    public func downloadCustom(_ post: Post, progress: (@Sendable (Double) -> Void)?) async throws -> (files: [URL], isVideo: Bool) {
+        guard let customAPI = try DownloadAPIProfileStore.current() else {
+            throw AweError.failed("请先在设置中添加并选择自定义解析接口")
+        }
+        return try await download(post, customAPI: customAPI, progress: progress)
+    }
+
+    private func download(
+        _ post: Post,
+        customAPI: DownloadAPIProfileSettings?,
+        progress: (@Sendable (Double) -> Void)?
+    ) async throws -> (files: [URL], isVideo: Bool) {
+        let sources: [URL]
+
+        if let customAPI {
+            sources = try await DownloadAPIService.resolve(post: post, settings: customAPI)
+        } else {
+            sources = post.isGallery ? post.images : [post.raw.play.flatMap(URL.init(string:))].compactMap { $0 }
+        }
         guard !sources.isEmpty else { throw AweError.failed("该作品无法保存") }
-        if !post.isGallery, let local = DYVideoCache.localURL(post.id) { return ([local], true) }
+
+        if customAPI == nil, !post.isGallery, let local = DYVideoCache.localURL(post.id) {
+            progress?(1)
+            return ([local], true)
+        }
+
         var files: [URL] = []
+        let sourceCount = sources.count
         for (i, url) in sources.enumerated() {
             var r = URLRequest(url: url)
-            DYMedia.headers.forEach { r.setValue($1, forHTTPHeaderField: $0) }
-            let (tmp, resp) = try await URLSession.shared.download(for: r)
-            guard (resp as? HTTPURLResponse)?.statusCode == 200 else { throw AweError.failed("下载失败，请稍后重试") }
-            let to = FileManager.default.temporaryDirectory.appendingPathComponent("\(post.id)_\(i)." + (post.isGallery ? "img" : "mp4"))
+            r.timeoutInterval = 120
+            if customAPI == nil {
+                DYMedia.headers.forEach { r.setValue($1, forHTTPHeaderField: $0) }
+            } else {
+                r.httpShouldHandleCookies = false
+            }
+            let tmp = try await DownloadAPIService.download(request: r, allowsCookies: customAPI == nil, fileProgress: { fraction in
+                let overall = sourceCount == 1 ? fraction : (Double(i) + fraction) / Double(sourceCount)
+                progress?(min(max(overall, 0), 1))
+            })
+            let response = try await DownloadAPIService.verify(tmp)
+            guard response else { throw AweError.failed("下载失败，请稍后重试") }
+            let to = FileManager.default.temporaryDirectory.appendingPathComponent(
+                "\(post.id)_\(i)." + (post.isGallery ? "img" : "mp4")
+            )
             try? FileManager.default.removeItem(at: to)
             try FileManager.default.moveItem(at: tmp, to: to)
             files.append(to)
         }
+        progress?(1)
         return (files, !post.isGallery)
     }
 

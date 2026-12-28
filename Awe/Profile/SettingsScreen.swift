@@ -40,6 +40,15 @@ struct SettingsScreen: View {
                     picker("蜂窝网络", $cellular) { QualityPreference[cellular: true] = $0 }
                 }
                 danmaku
+                Section("下载设置") {
+                    NavigationLink {
+                        DownloadAPISettingsScreen().page(.grouped)
+                    } label: {
+                        Label("自定义解析接口", systemImage: "link.badge.plus")
+                    }
+                } footer: {
+                    Text("管理多个解析接口、选择默认接口，并保留原生下载功能。")
+                }
                 Section("存储") {
                     LabeledContent("缓存", value: cache.map { Int64($0).formatted(.byteCount(style: .file)) } ?? "–")
                     Button("清除缓存") {
@@ -72,7 +81,9 @@ struct SettingsScreen: View {
         }
         .navigationTitle("设置")
         .navigationBarTitleDisplayMode(.inline)
-        .task { await measure() }
+        .task {
+            await measure()
+        }
     }
 
     @ViewBuilder private var danmaku: some View {
@@ -89,6 +100,137 @@ struct SettingsScreen: View {
     }
 
     private func measure() async { cache = await Task.detached { AweClient.cacheBytes() }.value }
+}
+
+struct DownloadAPISettingsScreen: View {
+    @State private var downloadProfiles: [DownloadAPIProfile] = []
+    @State private var selectedDownloadProfileID: UUID?
+    @State private var downloadEditor: DownloadAPIProfileSettings?
+    @State private var pendingDownloadDelete: DownloadAPIProfile?
+    @State private var downloadError: String?
+
+    var body: some View {
+        Form {
+            Section("解析接口") {
+                Picker("默认解析接口", selection: $selectedDownloadProfileID) {
+                    Text("原生接口").tag(nil as UUID?)
+                    ForEach(downloadProfiles) { profile in
+                        Text(profile.name).tag(Optional(profile.id))
+                    }
+                }
+                .onChange(of: selectedDownloadProfileID) { _, id in setDefaultDownloadAPI(id) }
+
+                ForEach(downloadProfiles) { profile in
+                    HStack {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(profile.name)
+                            Text(profile.method.rawValue)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        if selectedDownloadProfileID == profile.id {
+                            Image(systemName: "checkmark.circle.fill")
+                                .foregroundStyle(.green)
+                        }
+                        Menu {
+                            Button("设为默认") { setDefaultDownloadAPI(profile.id) }
+                            Button("编辑") { editDownloadAPI(profile) }
+                            Button("删除", role: .destructive) { pendingDownloadDelete = profile }
+                        } label: {
+                            Image(systemName: "ellipsis.circle")
+                                .accessibilityLabel("管理 \(profile.name)")
+                        }
+                    }
+                }
+            }
+
+            Section {
+                Button("+ 添加解析接口") {
+                    downloadEditor = DownloadAPIProfileSettings(
+                        profile: DownloadAPIProfile(name: "自定义解析接口")
+                    )
+                }
+                Button("切换到原生接口", systemImage: "arrow.uturn.backward") {
+                    setDefaultDownloadAPI(nil)
+                }
+                .foregroundStyle(.secondary)
+            }
+
+            if let downloadError {
+                Section {
+                    Text(downloadError).font(.caption).foregroundStyle(.red)
+                }
+            }
+        }
+        .navigationTitle("自定义解析接口")
+        .navigationBarTitleDisplayMode(.inline)
+        .sheet(item: $downloadEditor) { settings in
+            DownloadAPIEditor(settings: settings) { updated in
+                try saveDownloadAPI(updated)
+            }
+        }
+        .confirmationDialog(
+            "删除自定义解析接口？",
+            isPresented: Binding(
+                get: { pendingDownloadDelete != nil },
+                set: { if !$0 { pendingDownloadDelete = nil } }
+            ),
+            titleVisibility: .visible
+        ) {
+            Button("删除接口", role: .destructive) { deletePendingDownloadAPI() }
+            Button("取消", role: .cancel) { pendingDownloadDelete = nil }
+        }
+        .task { loadDownloadAPIs() }
+    }
+
+    private func loadDownloadAPIs() {
+        do {
+            downloadProfiles = try DownloadAPIProfileStore.profiles()
+            selectedDownloadProfileID = try DownloadAPIProfileStore.defaultProfileID()
+            downloadError = nil
+        } catch {
+            downloadError = error.localizedDescription
+        }
+    }
+
+    private func setDefaultDownloadAPI(_ id: UUID?) {
+        do {
+            try DownloadAPIProfileStore.setDefault(id)
+            selectedDownloadProfileID = id
+            downloadError = nil
+        } catch {
+            downloadError = error.localizedDescription
+        }
+    }
+
+    private func editDownloadAPI(_ profile: DownloadAPIProfile) {
+        do {
+            downloadEditor = try DownloadAPIProfileStore.settings(for: profile.id)
+            downloadError = nil
+        } catch {
+            downloadError = error.localizedDescription
+        }
+    }
+
+    private func saveDownloadAPI(_ settings: DownloadAPIProfileSettings) throws {
+        try DownloadAPIProfileStore.save(settings)
+        downloadProfiles = try DownloadAPIProfileStore.profiles()
+        downloadError = nil
+    }
+
+    private func deletePendingDownloadAPI() {
+        guard let profile = pendingDownloadDelete else { return }
+        do {
+            try DownloadAPIProfileStore.delete(profile.id)
+            downloadProfiles = try DownloadAPIProfileStore.profiles()
+            selectedDownloadProfileID = try DownloadAPIProfileStore.defaultProfileID()
+            downloadError = nil
+            pendingDownloadDelete = nil
+        } catch {
+            downloadError = error.localizedDescription
+        }
+    }
 }
 
 struct LicensesScreen: View {
