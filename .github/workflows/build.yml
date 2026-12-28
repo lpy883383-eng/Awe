@@ -49,6 +49,9 @@ jobs:
           unzip -q /tmp/xcodegen.zip -d ~
       - run: echo "$HOME/xcodegen/bin" >> "$GITHUB_PATH"
 
+      - name: Check for sensitive credentials
+        run: scripts/check-secrets.sh
+
       # 编译结果按内容存，没改过的模块直接取。源码变了会另存一份，先拿最近的那份垫着
       - uses: actions/cache@v6
         with:
