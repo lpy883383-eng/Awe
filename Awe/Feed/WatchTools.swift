@@ -52,8 +52,16 @@ struct PostTools {
 
     func save() {
         router.say("正在保存")
+        DownloadProgressState.shared.begin(post.isGallery ? "正在保存图片" : "正在下载视频")
         Task {
-            do { try await PhotoSaver.save(post); router.say("已保存到相册") } catch { router.handle(error) }
+            do {
+                try await PhotoSaver.save(post)
+                DownloadProgressState.shared.finish("已保存到相册")
+                router.say("已保存到相册")
+            } catch {
+                DownloadProgressState.shared.finish("")
+                router.handle(error)
+            }
         }
     }
 

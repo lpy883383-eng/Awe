@@ -9,6 +9,11 @@ struct SettingsScreen: View {
     @State private var cellular = QualityPreference[cellular: true]
     @State private var source = FeedSource.current
     @State private var cache: Int?
+    @AppStorage("download.api.enabled") private var downloadAPIEnabled = false
+    @AppStorage("download.api.endpoint") private var downloadEndpoint = ""
+    @AppStorage("download.api.key") private var downloadAPIKey = ""
+    @State private var testingDownloadAPI = false
+    @State private var downloadAPITestMessage: String?
     @AppStorage(Appearance.key) private var appearance = 0
     @AppStorage("play.autonext") private var autoNext = false
 
@@ -40,6 +45,38 @@ struct SettingsScreen: View {
                     picker("蜂窝网络", $cellular) { QualityPreference[cellular: true] = $0 }
                 }
                 danmaku
+                Section("下载") {
+                    Picker("下载接口", selection: $downloadAPIEnabled) {
+                        Text("原生接口").tag(false)
+                        Text("自定义 API").tag(true)
+                    }
+                    if downloadAPIEnabled {
+                        TextField("API 地址", text: $downloadEndpoint)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                            .keyboardType(.URL)
+                        SecureField("API 密钥（可选）", text: $downloadAPIKey)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                        HStack {
+                            Button(testingDownloadAPI ? "检查中…" : "检查接口") { testDownloadAPI() }
+                                .disabled(testingDownloadAPI || !validDownloadEndpoint)
+                            Spacer()
+                            Button("恢复原生") {
+                                downloadAPIEnabled = false
+                                downloadEndpoint = ""
+                                downloadAPIKey = ""
+                                DownloadAPIConfig.reset()
+                            }
+                            .foregroundStyle(.secondary)
+                        }
+                        if let downloadAPITestMessage {
+                            Text(downloadAPITestMessage).font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                } footer: {
+                    Text("自定义 API 收到作品链接后返回可下载的视频或图片地址；密钥只保存在本机。")
+                }
                 Section("存储") {
                     LabeledContent("缓存", value: cache.map { Int64($0).formatted(.byteCount(style: .file)) } ?? "–")
                     Button("清除缓存") {
@@ -89,6 +126,41 @@ struct SettingsScreen: View {
     }
 
     private func measure() async { cache = await Task.detached { AweClient.cacheBytes() }.value }
+
+    private var validDownloadEndpoint: Bool {
+        guard let u = URL(string: downloadEndpoint),
+              let s = u.scheme?.lowercased(), s == "http" || s == "https"
+        else { return false }
+        return u.host != nil
+    }
+
+    private func testDownloadAPI() {
+        guard let url = URL(string: downloadEndpoint) else { return }
+        testingDownloadAPI = true
+        downloadAPITestMessage = nil
+        DownloadAPIConfig.save(enabled: downloadAPIEnabled, endpoint: downloadEndpoint, apiKey: downloadAPIKey)
+        Task {
+            defer { testingDownloadAPI = false }
+            do {
+                var request = URLRequest(url: url)
+                request.httpMethod = "POST"
+                request.timeoutInterval = 20
+                request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+                if !downloadAPIKey.isEmpty {
+                    request.setValue("Bearer \(downloadAPIKey)", forHTTPHeaderField: "Authorization")
+                }
+                request.httpBody = try JSONSerialization.data(withJSONObject: ["url": ""])
+                let (_, response) = try await URLSession.shared.data(for: request)
+                if let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) {
+                    downloadAPITestMessage = "接口可访问"
+                } else {
+                    downloadAPITestMessage = "接口返回了非成功状态"
+                }
+            } catch {
+                downloadAPITestMessage = "接口不可访问：\(error.localizedDescription)"
+            }
+        }
+    }
 }
 
 struct LicensesScreen: View {
