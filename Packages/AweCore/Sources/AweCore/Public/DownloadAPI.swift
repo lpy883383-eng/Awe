@@ -397,8 +397,8 @@ public enum DownloadAPIService {
         request.httpShouldHandleCookies = false
         request.setValue("application/json", forHTTPHeaderField: "Accept")
 
-        for (rawName, rawValue) in headerValues {
-            guard let name = rawName as? String, let value = rawValue as? String,
+        for (name, rawValue) in headerValues {
+            guard let value = rawValue as? String,
                   !name.isEmpty, !name.contains("\r"), !name.contains("\n"),
                   !value.contains("\r"), !value.contains("\n") else {
                 throw AweError.failed("请求 Headers 必须是名称和值均为字符串的 JSON 对象")
@@ -551,16 +551,22 @@ public enum DownloadAPIService {
         return []
     }
 
+    private static func replacingPlaceholders(in value: String, values: [String: String]) -> String {
+        values.reduce(value) { result, pair in
+            result.replacingOccurrences(of: "{{\(pair.key)}}", with: pair.value)
+        }
+    }
+
+    private static func replacingPlaceholders(in value: [String: Any], values: [String: String]) -> [String: Any] {
+        value.mapValues { replacingPlaceholders(in: $0, values: values) }
+    }
+
     private static func replacingPlaceholders(in value: Any, values: [String: String]) -> Any {
         if let string = value as? String {
-            return values.reduce(string) { result, pair in
-                result.replacingOccurrences(of: "{{\(pair.key)}}", with: pair.value)
-            }
+            return replacingPlaceholders(in: string, values: values)
         }
         if let array = value as? [Any] { return array.map { replacingPlaceholders(in: $0, values: values) } }
-        if let dictionary = value as? [String: Any] {
-            return dictionary.mapValues { replacingPlaceholders(in: $0, values: values) }
-        }
+        if let dictionary = value as? [String: Any] { return replacingPlaceholders(in: dictionary, values: values) }
         return value
     }
 

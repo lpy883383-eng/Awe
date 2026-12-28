@@ -14,7 +14,7 @@ struct DownloadAPIConfigurationTests {
                 apiKeyHeader: "X-API-Key"
             ),
             parametersJSON: #"{"share":"{{url}}","kind":"{{type}}","count":2}"#,
-            headersJSON: #"{"X-Trace":"test"}"#,
+            headersJSON: #"{"X-Trace":"{{aweme_id}}"}"#,
             credential: "secret"
         )
         let request = try DownloadAPIService.makeRequest(
@@ -26,7 +26,8 @@ struct DownloadAPIConfigurationTests {
         #expect(request.httpMethod == "GET")
         #expect(query.contains(URLQueryItem(name: "version", value: "1")))
         #expect(query.contains(URLQueryItem(name: "share", value: "https://www.douyin.com/video/1")))
-        #expect(request.value(forHTTPHeaderField: "X-Trace") == "test")
+        #expect(query.contains(URLQueryItem(name: "count", value: "2")))
+        #expect(request.value(forHTTPHeaderField: "X-Trace") == "1")
         #expect(request.value(forHTTPHeaderField: "X-API-Key") == "secret")
         #expect(request.value(forHTTPHeaderField: "Cookie") == nil)
     }
