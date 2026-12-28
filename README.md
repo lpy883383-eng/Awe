@@ -22,6 +22,18 @@
 - **互动**：评论、回复、表情、配图、@，点赞、收藏、火花，私信与互动消息，分享给好友可多选。需登录抖音。
 - **折叠屏**：外屏、内屏、半折分别适配布局。
 
+## 自定义下载接口
+
+在「设置 → 下载」添加接口并设为默认；也可以随时切回原生接口。每个接口可单独设置 GET/POST、JSON 参数、Headers、JSON 返回字段路径，以及 API Key 或 Bearer Token。参数和凭据保存在本机钥匙串；自定义接口请求不会携带抖音登录 Cookie。
+
+参数值可用 `{{url}}`、`{{aweme_id}}`、`{{type}}` 引用当前作品信息。例如 POST 参数：
+
+```json
+{"url":"{{url}}","aweme_id":"{{aweme_id}}","type":"{{type}}"}
+```
+
+可将返回字段路径设为 `data.video.url` 或 `data.images[*].url`。接口需要返回可直接下载的 HTTP(S) 媒体地址。
+
 ## 安装
 
 [Releases](https://github.com/huami1314/Awe/releases/latest) 下载 `Awe.ipa`，用自己的证书签名安装，需要 iOS 26 以上。有新版本时应用内会提醒。

@@ -9,11 +9,11 @@ struct SettingsScreen: View {
     @State private var cellular = QualityPreference[cellular: true]
     @State private var source = FeedSource.current
     @State private var cache: Int?
-    @AppStorage("download.api.enabled") private var downloadAPIEnabled = false
-    @AppStorage("download.api.endpoint") private var downloadEndpoint = ""
-    @AppStorage("download.api.key") private var downloadAPIKey = ""
-    @State private var testingDownloadAPI = false
-    @State private var downloadAPITestMessage: String?
+    @State private var downloadProfiles: [DownloadAPIProfile] = []
+    @State private var selectedDownloadProfileID: UUID?
+    @State private var downloadEditor: DownloadAPIProfileSettings?
+    @State private var pendingDownloadDelete: DownloadAPIProfile?
+    @State private var downloadError: String?
     @AppStorage(Appearance.key) private var appearance = 0
     @AppStorage("play.autonext") private var autoNext = false
 
@@ -46,36 +46,53 @@ struct SettingsScreen: View {
                 }
                 danmaku
                 Section("下载") {
-                    Picker("下载接口", selection: $downloadAPIEnabled) {
-                        Text("原生接口").tag(false)
-                        Text("自定义 API").tag(true)
+                    Picker("默认下载接口", selection: $selectedDownloadProfileID) {
+                        Text("原生接口").tag(nil as UUID?)
+                        ForEach(downloadProfiles) { profile in
+                            Text(profile.name).tag(Optional(profile.id))
+                        }
                     }
-                    if downloadAPIEnabled {
-                        TextField("API 地址", text: $downloadEndpoint)
-                            .textInputAutocapitalization(.never)
-                            .autocorrectionDisabled()
-                            .keyboardType(.URL)
-                        SecureField("API 密钥（可选）", text: $downloadAPIKey)
-                            .textInputAutocapitalization(.never)
-                            .autocorrectionDisabled()
+                    .onChange(of: selectedDownloadProfileID) { _, id in setDefaultDownloadAPI(id) }
+
+                    ForEach(downloadProfiles) { profile in
                         HStack {
-                            Button(testingDownloadAPI ? "检查中…" : "检查接口") { testDownloadAPI() }
-                                .disabled(testingDownloadAPI || !validDownloadEndpoint)
-                            Spacer()
-                            Button("恢复原生") {
-                                downloadAPIEnabled = false
-                                downloadEndpoint = ""
-                                downloadAPIKey = ""
-                                DownloadAPIConfig.reset()
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(profile.name)
+                                Text(profile.method.rawValue)
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
                             }
-                            .foregroundStyle(.secondary)
+                            Spacer()
+                            if selectedDownloadProfileID == profile.id {
+                                Image(systemName: "checkmark.circle.fill")
+                                    .foregroundStyle(.green)
+                            }
+                            Menu {
+                                Button("设为默认") { setDefaultDownloadAPI(profile.id) }
+                                Button("编辑") { editDownloadAPI(profile) }
+                                Button("删除", role: .destructive) { pendingDownloadDelete = profile }
+                            } label: {
+                                Image(systemName: "ellipsis.circle")
+                                    .accessibilityLabel("管理 \(profile.name)")
+                            }
                         }
-                        if let downloadAPITestMessage {
-                            Text(downloadAPITestMessage).font(.caption).foregroundStyle(.secondary)
-                        }
+                    }
+
+                    Button("添加自定义接口", systemImage: "plus") {
+                        downloadEditor = DownloadAPIProfileSettings(
+                            profile: DownloadAPIProfile(name: "自定义接口")
+                        )
+                    }
+                    Button("切换到原生接口", systemImage: "arrow.uturn.backward") {
+                        setDefaultDownloadAPI(nil)
+                    }
+                    .foregroundStyle(.secondary)
+                    if let downloadError {
+                        Text(downloadError).font(.caption).foregroundStyle(.red)
                     }
                 } footer: {
-                    Text("自定义 API 收到作品链接后返回可下载的视频或图片地址；密钥只保存在本机。")
+                    Text("自定义接口支持 GET/POST、参数、Headers 和 JSON 字段路径。凭据保存在本机钥匙串；请求不会携带抖音登录 Cookie。")
                 }
                 Section("存储") {
                     LabeledContent("缓存", value: cache.map { Int64($0).formatted(.byteCount(style: .file)) } ?? "–")
@@ -109,7 +126,26 @@ struct SettingsScreen: View {
         }
         .navigationTitle("设置")
         .navigationBarTitleDisplayMode(.inline)
-        .task { await measure() }
+        .sheet(item: $downloadEditor) { settings in
+            DownloadAPIEditor(settings: settings) { updated in
+                try saveDownloadAPI(updated)
+            }
+        }
+        .confirmationDialog(
+            "删除自定义下载接口？",
+            isPresented: Binding(
+                get: { pendingDownloadDelete != nil },
+                set: { if !$0 { pendingDownloadDelete = nil } }
+            ),
+            titleVisibility: .visible
+        ) {
+            Button("删除接口", role: .destructive) { deletePendingDownloadAPI() }
+            Button("取消", role: .cancel) { pendingDownloadDelete = nil }
+        }
+        .task {
+            await measure()
+            loadDownloadAPIs()
+        }
     }
 
     @ViewBuilder private var danmaku: some View {
@@ -127,38 +163,50 @@ struct SettingsScreen: View {
 
     private func measure() async { cache = await Task.detached { AweClient.cacheBytes() }.value }
 
-    private var validDownloadEndpoint: Bool {
-        guard let u = URL(string: downloadEndpoint),
-              let s = u.scheme?.lowercased(), s == "http" || s == "https"
-        else { return false }
-        return u.host != nil
+    private func loadDownloadAPIs() {
+        do {
+            downloadProfiles = try DownloadAPIProfileStore.profiles()
+            selectedDownloadProfileID = try DownloadAPIProfileStore.defaultProfileID()
+        } catch {
+            downloadError = error.localizedDescription
+        }
     }
 
-    private func testDownloadAPI() {
-        guard let url = URL(string: downloadEndpoint) else { return }
-        testingDownloadAPI = true
-        downloadAPITestMessage = nil
-        DownloadAPIConfig.save(enabled: downloadAPIEnabled, endpoint: downloadEndpoint, apiKey: downloadAPIKey)
-        Task {
-            defer { testingDownloadAPI = false }
-            do {
-                var request = URLRequest(url: url)
-                request.httpMethod = "POST"
-                request.timeoutInterval = 20
-                request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-                if !downloadAPIKey.isEmpty {
-                    request.setValue("Bearer \(downloadAPIKey)", forHTTPHeaderField: "Authorization")
-                }
-                request.httpBody = try JSONSerialization.data(withJSONObject: ["url": ""])
-                let (_, response) = try await URLSession.shared.data(for: request)
-                if let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) {
-                    downloadAPITestMessage = "接口可访问"
-                } else {
-                    downloadAPITestMessage = "接口返回了非成功状态"
-                }
-            } catch {
-                downloadAPITestMessage = "接口不可访问：\(error.localizedDescription)"
-            }
+    private func setDefaultDownloadAPI(_ id: UUID?) {
+        do {
+            try DownloadAPIProfileStore.setDefault(id)
+            selectedDownloadProfileID = id
+            downloadError = nil
+        } catch {
+            downloadError = error.localizedDescription
+        }
+    }
+
+    private func editDownloadAPI(_ profile: DownloadAPIProfile) {
+        do {
+            downloadEditor = try DownloadAPIProfileStore.settings(for: profile.id)
+            downloadError = nil
+        } catch {
+            downloadError = error.localizedDescription
+        }
+    }
+
+    private func saveDownloadAPI(_ settings: DownloadAPIProfileSettings) throws {
+        try DownloadAPIProfileStore.save(settings)
+        downloadProfiles = try DownloadAPIProfileStore.profiles()
+        downloadError = nil
+    }
+
+    private func deletePendingDownloadAPI() {
+        guard let profile = pendingDownloadDelete else { return }
+        do {
+            try DownloadAPIProfileStore.delete(profile.id)
+            downloadProfiles = try DownloadAPIProfileStore.profiles()
+            selectedDownloadProfileID = try DownloadAPIProfileStore.defaultProfileID()
+            downloadError = nil
+            pendingDownloadDelete = nil
+        } catch {
+            downloadError = error.localizedDescription
         }
     }
 }

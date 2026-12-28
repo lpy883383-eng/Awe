@@ -388,31 +388,33 @@ public final class AweClient {
 
     /// 下载作品并报告 0...1 的整体进度。
     public func download(_ post: Post, progress: (@Sendable (Double) -> Void)?) async throws -> (files: [URL], isVideo: Bool) {
-        let config = DownloadAPIConfig.current
+        let customAPI = try DownloadAPIProfileStore.current()
         let sources: [URL]
 
-        if config.enabled, let endpoint = config.endpoint {
-            sources = try await DownloadAPIService.resolve(post: post, config: config, endpoint: endpoint)
+        if let customAPI {
+            sources = try await DownloadAPIService.resolve(post: post, settings: customAPI)
         } else {
             sources = post.isGallery ? post.images : [post.raw.play.flatMap(URL.init(string:))].compactMap { $0 }
         }
         guard !sources.isEmpty else { throw AweError.failed("该作品无法保存") }
 
-        if config.enabled == false, !post.isGallery, let local = DYVideoCache.localURL(post.id) {
+        if customAPI == nil, !post.isGallery, let local = DYVideoCache.localURL(post.id) {
             progress?(1)
             return ([local], true)
         }
 
         var files: [URL] = []
+        let sourceCount = sources.count
         for (i, url) in sources.enumerated() {
             var r = URLRequest(url: url)
             r.timeoutInterval = 120
-            DYMedia.headers.forEach { r.setValue($1, forHTTPHeaderField: $0) }
-            if config.enabled, let key = config.apiKey?.trimmingCharacters(in: .whitespacesAndNewlines), !key.isEmpty {
-                r.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
+            if customAPI == nil {
+                DYMedia.headers.forEach { r.setValue($1, forHTTPHeaderField: $0) }
+            } else {
+                r.httpShouldHandleCookies = false
             }
-            let tmp = try await DownloadAPIService.download(request: r, fileProgress: { fraction in
-                let overall = sources.count == 1 ? fraction : (Double(i) + fraction) / Double(sources.count)
+            let tmp = try await DownloadAPIService.download(request: r, allowsCookies: customAPI == nil, fileProgress: { fraction in
+                let overall = sourceCount == 1 ? fraction : (Double(i) + fraction) / Double(sourceCount)
                 progress?(min(max(overall, 0), 1))
             })
             let response = try await DownloadAPIService.verify(tmp)
