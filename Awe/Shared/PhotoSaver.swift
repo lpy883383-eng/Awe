@@ -53,11 +53,22 @@ struct DownloadProgressView: View {
 
 enum PhotoSaver {
     static func save(_ post: Post) async throws {
+        try await save(post, custom: false)
+    }
+
+    static func save(_ post: Post, custom: Bool) async throws {
         guard await PHPhotoLibrary.requestAuthorization(for: .addOnly) == .authorized else {
             throw AweError.failed("请在「设置」中允许添加照片")
         }
-        let r = try await AweClient.shared.download(post) { fraction in
-            Task { @MainActor in DownloadProgressState.shared.update(fraction) }
+        let r: (files: [URL], isVideo: Bool)
+        if custom {
+            r = try await AweClient.shared.downloadCustom(post) { fraction in
+                Task { @MainActor in DownloadProgressState.shared.update(fraction) }
+            }
+        } else {
+            r = try await AweClient.shared.downloadNative(post) { fraction in
+                Task { @MainActor in DownloadProgressState.shared.update(fraction) }
+            }
         }
         try await PHPhotoLibrary.shared().performChanges {
             for f in r.files {

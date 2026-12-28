@@ -439,6 +439,9 @@ private struct MoreMenu<Label: View>: View {
                 }
             }
             Button("保存到相册", systemImage: "square.and.arrow.down", action: tools.save)
+            if !post.isGallery {
+                Button("自定义解析下载", systemImage: "link.badge.plus", action: tools.saveCustom)
+            }
             Button("不感兴趣", systemImage: "hand.thumbsdown", action: tools.dislike)
             Section { Button("设置", systemImage: "gearshape", action: openSettings) }
         } label: { label }

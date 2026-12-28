@@ -318,8 +318,40 @@ private enum DownloadAPIKeychain {
     }
 }
 
-enum DownloadAPIService {
+public enum DownloadAPIService {
     static let testValues = ["url": "https://example.invalid/", "aweme_id": "test", "type": "video"]
+
+    public static func testResolve(shareLink: String, settings: DownloadAPIProfileSettings) async throws -> [URL] {
+        let link = shareLink.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let parsed = URL(string: link),
+              let scheme = parsed.scheme?.lowercased(),
+              ["http", "https"].contains(scheme),
+              parsed.host != nil else {
+            throw AweError.failed("请输入有效的视频分享链接")
+        }
+        let values = [
+            "url": link,
+            "aweme_id": "",
+            "type": "video"
+        ]
+        let request = try makeRequest(settings: settings, values: values)
+        let session = cookieFreeSession()
+        defer { session.invalidateAndCancel() }
+        let (data, response) = try await session.data(for: request)
+        guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
+            throw AweError.failed("接口返回了非成功状态")
+        }
+        let object = try JSONSerialization.jsonObject(with: data)
+        let path = settings.profile.responsePath.trimmingCharacters(in: .whitespacesAndNewlines)
+        let candidates = path.isEmpty
+            ? extractCommonMedia(from: object, preferredGallery: false)
+            : value(at: path, in: object)
+        let urls = candidates.flatMap { mediaURLs(in: $0) }
+        guard !urls.isEmpty else {
+            throw AweError.failed("接口未解析出可下载的媒体地址，请检查 JSON 字段路径")
+        }
+        return urls
+    }
 
     static func resolve(post: Post, settings: DownloadAPIProfileSettings) async throws -> [URL] {
         let values = [

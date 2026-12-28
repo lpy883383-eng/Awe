@@ -17,12 +17,13 @@ enum VideoWheel {
     static let radius: CGFloat = 92
     /// 圆心附近这块是「取消区」，松手不选
     static let dead: CGFloat = 34
-    /// 上、右、下、左
+    /// 上、右上、右下、左下、左上
     static let offsets: [CGSize] = [
         CGSize(width: 0, height: -radius),
-        CGSize(width: radius, height: 0),
-        CGSize(width: 0, height: radius),
-        CGSize(width: -radius, height: 0),
+        CGSize(width: radius * 0.951, height: -radius * 0.309),
+        CGSize(width: radius * 0.588, height: radius * 0.809),
+        CGSize(width: -radius * 0.588, height: radius * 0.809),
+        CGSize(width: -radius * 0.951, height: -radius * 0.309),
     ]
 
     /// 手指现在离哪颗最近；在取消区里是 nil

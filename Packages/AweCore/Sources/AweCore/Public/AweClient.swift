@@ -389,6 +389,27 @@ public final class AweClient {
     /// 下载作品并报告 0...1 的整体进度。
     public func download(_ post: Post, progress: (@Sendable (Double) -> Void)?) async throws -> (files: [URL], isVideo: Bool) {
         let customAPI = try DownloadAPIProfileStore.current()
+        return try await download(post, customAPI: customAPI, progress: progress)
+    }
+
+    /// 强制使用原生接口下载作品，不受当前默认解析接口影响。
+    public func downloadNative(_ post: Post, progress: (@Sendable (Double) -> Void)?) async throws -> (files: [URL], isVideo: Bool) {
+        try await download(post, customAPI: nil, progress: progress)
+    }
+
+    /// 强制使用用户配置的默认解析接口下载作品。
+    public func downloadCustom(_ post: Post, progress: (@Sendable (Double) -> Void)?) async throws -> (files: [URL], isVideo: Bool) {
+        guard let customAPI = try DownloadAPIProfileStore.current() else {
+            throw AweError.failed("请先在设置中添加并选择自定义解析接口")
+        }
+        return try await download(post, customAPI: customAPI, progress: progress)
+    }
+
+    private func download(
+        _ post: Post,
+        customAPI: DownloadAPIProfileSettings?,
+        progress: (@Sendable (Double) -> Void)?
+    ) async throws -> (files: [URL], isVideo: Bool) {
         let sources: [URL]
 
         if let customAPI {

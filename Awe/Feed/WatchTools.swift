@@ -65,6 +65,21 @@ struct PostTools {
         }
     }
 
+    func saveCustom() {
+        router.say("正在自定义解析下载")
+        DownloadProgressState.shared.begin(post.isGallery ? "正在解析并保存图片" : "正在解析并下载视频")
+        Task {
+            do {
+                try await PhotoSaver.save(post, custom: true)
+                DownloadProgressState.shared.finish("已保存到相册")
+                router.say("已保存到相册")
+            } catch {
+                DownloadProgressState.shared.finish("")
+                router.handle(error)
+            }
+        }
+    }
+
     func dislike() {
         guard client.session == .signedIn else { router.showsLogin = true; return }
         model.remove(post)

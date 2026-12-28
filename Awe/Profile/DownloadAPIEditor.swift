@@ -7,6 +7,8 @@ struct DownloadAPIEditor: View {
     @State private var settings: DownloadAPIProfileSettings
     @State private var testing = false
     @State private var testMessage: String?
+    @State private var testShareLink = ""
+    @State private var testURLs: [URL] = []
     @State private var saveError: String?
     private let onSave: (DownloadAPIProfileSettings) throws -> Void
 
@@ -80,13 +82,26 @@ struct DownloadAPIEditor: View {
                         .foregroundStyle(.secondary)
                 }
 
-                Section {
-                    Button(testing ? "检查中…" : "检查接口") { testConnection() }
+                Section("解析测试") {
+                    TextField("视频分享链接", text: $testShareLink)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .keyboardType(.URL)
+                    Button(testing ? "解析中…" : "测试解析") { testConnection() }
                         .disabled(testing)
                     if let testMessage {
                         Text(testMessage)
                             .font(.caption)
-                            .foregroundStyle(testMessage == "接口可访问" ? Color.green : Color.secondary)
+                            .foregroundStyle(testURLs.isEmpty ? Color.secondary : Color.green)
+                    }
+                    if !testURLs.isEmpty {
+                        Text("解析结果")
+                            .font(.caption.weight(.semibold))
+                        ForEach(testURLs, id: \.absoluteString) { url in
+                            Link(url.absoluteString, destination: url)
+                                .font(.caption)
+                                .foregroundStyle(.green)
+                        }
                     }
                     if let saveError {
                         Text(saveError).font(.caption).foregroundStyle(.red)
@@ -120,9 +135,11 @@ struct DownloadAPIEditor: View {
             defer { testing = false }
             do {
                 try DownloadAPIProfileStore.validate(settings)
-                try await DownloadAPIProfileStore.testConnection(settings)
-                testMessage = "接口可访问"
+                let urls = try await DownloadAPIService.testResolve(shareLink: testShareLink, settings: settings)
+                testURLs = urls
+                testMessage = "解析成功，共 \(urls.count) 个媒体地址"
             } catch {
+                testURLs = []
                 testMessage = error.localizedDescription
             }
         }
