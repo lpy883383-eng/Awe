@@ -4,7 +4,7 @@
 
 <h1 align="center">Awe</h1>
 
-[![Version](https://img.shields.io/badge/version-1.1.3-161823)](https://github.com/lpy883383-eng/Awe/actions/workflows/build.yml)
+[![Version](https://img.shields.io/badge/version-1.1.2-161823)](https://github.com/lpy883383-eng/Awe/actions/workflows/build.yml)
 [![Platform](https://img.shields.io/badge/iOS-26%2B-161823?logo=apple)](#安装)
 [![SwiftUI](https://img.shields.io/badge/Swift-SwiftUI-orange?logo=swift)](https://github.com/huami1314/Awe)
 [![License](https://img.shields.io/badge/license-GPLv3-blue)](LICENSE)
@@ -38,11 +38,7 @@
 
 ## 安装
 
-从本仓库 [GitHub Actions build 工作流](https://github.com/lpy883383-eng/Awe/actions/workflows/build.yml) 的成功运行工件下载 `Awe.ipa`，用自己的证书签名安装，需要 iOS 26 以上。工件内版本号应为 1.1.3。
-
-## 自定义解析接口
-
-在「设置 → 自定义解析接口」中添加一个或多个接口，可以编辑、删除、测试并选择默认接口；选择「原生接口」可随时切回原有下载方式。解析测试填写分享链接后会显示返回的媒体地址和失败原因。接口凭据、地址、参数和 Headers 保存在本机 Keychain；请求不携带抖音登录 Cookie。
+从本仓库 [GitHub Actions build 工作流](https://github.com/lpy883383-eng/Awe/actions/workflows/build.yml) 的成功运行工件下载 `Awe.ipa`，用自己的证书签名安装，需要 iOS 26 以上。工件内版本号应为 1.1.2。
 
 接口参数 JSON 支持 `{{url}}`、`{{aweme_id}}`、`{{type}}` 占位符，其中 `type` 为 `video` 或 `gallery`。GET 会把参数追加到地址的查询字符串，POST 会发送 JSON 请求体。
 
