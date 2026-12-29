@@ -1,0 +1,27 @@
+name: test-runner
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  ubuntu:
+    runs-on: ubuntu-latest
+    steps:
+      - run: uname -a
+
+  macos:
+    runs-on: macos-latest
+    steps:
+      - run: sw_vers
+      - run: xcodebuild -version
+      - run: xcodebuild -showsdks
+
+  xcode-27:
+    runs-on: xcode-27
+    steps:
+      - run: sw_vers
+      - run: xcodebuild -version
+      - run: xcodebuild -showsdks
