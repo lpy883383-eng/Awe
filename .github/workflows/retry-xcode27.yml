@@ -1,0 +1,96 @@
+name: retry-xcode27
+
+on:
+  schedule:
+    - cron: "0 * * * *"
+  workflow_dispatch:
+
+permissions:
+  actions: write
+  contents: read
+
+concurrency:
+  group: awe-xcode27-build-retry
+  cancel-in-progress: false
+
+jobs:
+  retry:
+    if: github.repository == 'lpy883383-eng/Awe'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      RETRY_VARIABLE: AWE_XCODE27_RETRY_COUNT
+      TARGET_BRANCH: feature/custom-download-api
+      TARGET_WORKFLOW: build.yml
+    steps:
+      - name: Retry only allocation failures
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          repo="$GITHUB_REPOSITORY"
+
+          latest=$(gh api \
+            "repos/$repo/actions/workflows/$TARGET_WORKFLOW/runs?branch=$TARGET_BRANCH&per_page=1")
+
+          run_id=$(jq -r '.workflow_runs[0].id // empty' <<<"$latest")
+          run_status=$(jq -r '.workflow_runs[0].status // empty' <<<"$latest")
+          run_conclusion=$(jq -r '.workflow_runs[0].conclusion // empty' <<<"$latest")
+
+          if [ -z "$run_id" ]; then
+            echo "No build run found; dispatching the initial build."
+            gh workflow run "$TARGET_WORKFLOW" --repo "$repo" --ref "$TARGET_BRANCH"
+            exit 0
+          fi
+
+          if [ "$run_status" = "in_progress" ] || [ "$run_status" = "queued" ] || [ "$run_status" = "waiting" ] || [ "$run_status" = "pending" ]; then
+            echo "A build is already active or queued; do not dispatch another."
+            exit 0
+          fi
+
+          if [ "$run_conclusion" = "success" ]; then
+            gh variable set "$RETRY_VARIABLE" --body "0" --repo "$repo"
+            echo "Build succeeded; retries stopped."
+            exit 0
+          fi
+
+          jobs=$(gh api "repos/$repo/actions/runs/$run_id/jobs")
+          allocation_failure=$(
+            jq -r '
+              .jobs
+              | map(
+                  select(
+                    (.name == "build")
+                    and (.conclusion == "cancelled")
+                    and (.runner_name == null or .runner_name == "")
+                    and ((.steps // []) | length == 0)
+                  )
+                )
+              | length > 0
+            ' <<<"$jobs"
+          )
+
+          if [ "$allocation_failure" != "true" ]; then
+            echo "Latest run had a real build, source, setup, or non-allocation failure; retries stopped."
+            gh variable set "$RETRY_VARIABLE" --body "0" --repo "$repo"
+            exit 0
+          fi
+
+          count=$(
+            gh api "repos/$repo/actions/variables/$RETRY_VARIABLE" --jq '.value' 2>/dev/null ||
+              echo "0"
+          )
+          if ! [[ "$count" =~ ^[0-9]+$ ]]; then
+            count=0
+          fi
+
+          if [ "$count" -ge 6 ]; then
+            echo "Allocation retry limit reached (6); retries stopped."
+            exit 0
+          fi
+
+          next=$((count + 1))
+          echo "Dispatching allocation retry $next of 6."
+          gh workflow run "$TARGET_WORKFLOW" --repo "$repo" --ref "$TARGET_BRANCH"
+          gh variable set "$RETRY_VARIABLE" --body "$next" --repo "$repo"
