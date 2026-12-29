@@ -418,6 +418,7 @@ public final class AweClient {
             sources = post.isGallery ? post.images : [post.raw.play.flatMap(URL.init(string:))].compactMap { $0 }
         }
         guard !sources.isEmpty else { throw AweError.failed("该作品无法保存") }
+        let mediaSources = post.isGallery ? sources : Array(sources.prefix(1))
 
         if customAPI == nil, !post.isGallery, let local = DYVideoCache.localURL(post.id) {
             progress?(1)
@@ -425,27 +426,38 @@ public final class AweClient {
         }
 
         var files: [URL] = []
-        let sourceCount = sources.count
-        for (i, url) in sources.enumerated() {
-            var r = URLRequest(url: url)
-            r.timeoutInterval = 120
-            if customAPI == nil {
-                DYMedia.headers.forEach { r.setValue($1, forHTTPHeaderField: $0) }
-            } else {
-                r.httpShouldHandleCookies = false
+        let sourceCount = mediaSources.count
+        do {
+            for (i, url) in mediaSources.enumerated() {
+                var r = URLRequest(url: url)
+                r.timeoutInterval = 120
+                if customAPI == nil {
+                    DYMedia.headers.forEach { r.setValue($1, forHTTPHeaderField: $0) }
+                } else {
+                    r.httpShouldHandleCookies = false
+                }
+                let tmp = try await DownloadAPIService.download(request: r, allowsCookies: customAPI == nil, fileProgress: { fraction in
+                    let overall = sourceCount == 1 ? fraction : (Double(i) + fraction) / Double(sourceCount)
+                    progress?(min(max(overall, 0), 1))
+                })
+                do {
+                    guard try await DownloadAPIService.verify(tmp) else {
+                        throw AweError.failed("媒体服务器返回了空文件")
+                    }
+                    let to = FileManager.default.temporaryDirectory.appendingPathComponent(
+                        "\(post.id)_\(i)." + (post.isGallery ? "img" : "mp4")
+                    )
+                    try? FileManager.default.removeItem(at: to)
+                    try FileManager.default.moveItem(at: tmp, to: to)
+                    files.append(to)
+                } catch {
+                    try? FileManager.default.removeItem(at: tmp)
+                    throw error
+                }
             }
-            let tmp = try await DownloadAPIService.download(request: r, allowsCookies: customAPI == nil, fileProgress: { fraction in
-                let overall = sourceCount == 1 ? fraction : (Double(i) + fraction) / Double(sourceCount)
-                progress?(min(max(overall, 0), 1))
-            })
-            let response = try await DownloadAPIService.verify(tmp)
-            guard response else { throw AweError.failed("下载失败，请稍后重试") }
-            let to = FileManager.default.temporaryDirectory.appendingPathComponent(
-                "\(post.id)_\(i)." + (post.isGallery ? "img" : "mp4")
-            )
-            try? FileManager.default.removeItem(at: to)
-            try FileManager.default.moveItem(at: tmp, to: to)
-            files.append(to)
+        } catch {
+            files.forEach { try? FileManager.default.removeItem(at: $0) }
+            throw error
         }
         progress?(1)
         return (files, !post.isGallery)

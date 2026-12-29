@@ -51,33 +51,29 @@ struct PostTools {
     var rates: [Float] { Set([0.5, 0.75, 1, 1.25, 1.5, 2, 3, model.pool.rate]).sorted() }
 
     func save() {
-        router.say("正在保存")
-        DownloadProgressState.shared.begin(post.isGallery ? "正在保存图片" : "正在下载视频")
-        Task {
-            do {
-                try await PhotoSaver.save(post)
-                DownloadProgressState.shared.finish("已保存到相册")
-                router.say("已保存到相册")
-            } catch {
-                DownloadProgressState.shared.finish("")
-                router.handle(error)
-            }
-        }
+        save(custom: false)
     }
 
     func saveCustom() {
-        router.say("正在自定义解析下载")
-        DownloadProgressState.shared.begin(post.isGallery ? "正在解析并保存图片" : "正在解析并下载视频")
-        Task {
-            do {
-                try await PhotoSaver.save(post, custom: true)
-                DownloadProgressState.shared.finish("已保存到相册")
-                router.say("已保存到相册")
-            } catch {
-                DownloadProgressState.shared.finish("")
-                router.handle(error)
-            }
+        save(custom: true)
+    }
+
+    private func save(custom: Bool) {
+        let isGallery = post.isGallery
+        let title: String
+        if custom {
+            title = isGallery ? "正在解析并保存图片" : "正在解析并下载视频"
+        } else {
+            title = isGallery ? "正在保存图片" : "正在下载视频"
         }
+        let started = DownloadProgressState.shared.start(
+            title: title,
+            retry: { custom ? self.saveCustom() : self.save() },
+            onSuccess: { self.router.say("已保存到相册") }
+        ) {
+            try await PhotoSaver.save(self.post, custom: custom)
+        }
+        router.say(started ? (custom ? "正在自定义解析下载" : "正在保存") : "已有下载任务正在进行")
     }
 
     func dislike() {

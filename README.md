@@ -4,7 +4,7 @@
 
 <h1 align="center">Awe</h1>
 
-[![Version](https://img.shields.io/github/v/release/huami1314/Awe?label=version&color=161823)](https://github.com/huami1314/Awe/releases/latest)
+[![Version](https://img.shields.io/badge/version-1.1.3-161823)](https://github.com/lpy883383-eng/Awe/actions/workflows/build.yml)
 [![Platform](https://img.shields.io/badge/iOS-26%2B-161823?logo=apple)](#安装)
 [![SwiftUI](https://img.shields.io/badge/Swift-SwiftUI-orange?logo=swift)](https://github.com/huami1314/Awe)
 [![License](https://img.shields.io/badge/license-GPLv3-blue)](LICENSE)
@@ -38,7 +38,27 @@
 
 ## 安装
 
-[Releases](https://github.com/huami1314/Awe/releases/latest) 下载 `Awe.ipa`，用自己的证书签名安装，需要 iOS 26 以上。有新版本时应用内会提醒。
+从本仓库 [GitHub Actions build 工作流](https://github.com/lpy883383-eng/Awe/actions/workflows/build.yml) 的成功运行工件下载 `Awe.ipa`，用自己的证书签名安装，需要 iOS 26 以上。工件内版本号应为 1.1.3。
+
+## 自定义解析接口
+
+在「设置 → 自定义解析接口」中添加一个或多个接口，可以编辑、删除、测试并选择默认接口；选择「原生接口」可随时切回原有下载方式。解析测试填写分享链接后会显示返回的媒体地址和失败原因。接口凭据、地址、参数和 Headers 保存在本机 Keychain；请求不携带抖音登录 Cookie。
+
+接口参数 JSON 支持 `{{url}}`、`{{aweme_id}}`、`{{type}}` 占位符，其中 `type` 为 `video` 或 `gallery`。GET 会把参数追加到地址的查询字符串，POST 会发送 JSON 请求体。
+
+GET 示例（请求参数 JSON）：
+
+```json
+{"url":"{{url}}","aweme_id":"{{aweme_id}}","type":"{{type}}"}
+```
+
+POST 示例（请求参数 JSON）：
+
+```json
+{"share_url":"{{url}}","id":"{{aweme_id}}","media_type":"{{type}}"}
+```
+
+在「JSON 返回字段路径」填写接口响应中媒体地址的路径，例如视频填写 `data.video.url`，图集填写 `data.images[*].url`。留空时会尝试常见字段名。可按接口要求配置字符串形式的 Headers，并在身份验证中选择 API Key 或 Bearer Token；不要把凭据写进分享链接或普通参数。
 
 ## 编译
 
@@ -46,7 +66,7 @@
 
 ```sh
 brew install xcodegen
-scripts/build-ipa.sh      # 产物是未签名的 build/Awe.ipa
+scripts/build-ipa.sh      # 产物是未签名的 build/Awe.ipa（内部校验版本、构建号和 Bundle ID）
 ```
 
 ## 反馈

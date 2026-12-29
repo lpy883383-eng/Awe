@@ -13,6 +13,11 @@ public enum DownloadAPIAuthentication: String, CaseIterable, Codable, Hashable, 
     case bearer
 }
 
+public enum DownloadAPIMediaType: String, CaseIterable, Codable, Hashable, Sendable {
+    case video
+    case gallery
+}
+
 public struct DownloadAPIProfile: Codable, Identifiable, Sendable, Equatable {
     public var id: UUID
     public var name: String
@@ -321,30 +326,37 @@ private enum DownloadAPIKeychain {
 public enum DownloadAPIService {
     static let testValues = ["url": "https://example.invalid/", "aweme_id": "test", "type": "video"]
 
-    public static func testResolve(shareLink: String, settings: DownloadAPIProfileSettings) async throws -> [URL] {
+    public static func testResolve(
+        shareLink: String,
+        mediaType: DownloadAPIMediaType = .video,
+        settings: DownloadAPIProfileSettings
+    ) async throws -> [URL] {
         let link = shareLink.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let parsed = URL(string: link),
               let scheme = parsed.scheme?.lowercased(),
               ["http", "https"].contains(scheme),
               parsed.host != nil else {
-            throw AweError.failed("请输入有效的视频分享链接")
+            throw AweError.failed("请输入有效的作品分享链接")
         }
         let values = [
             "url": link,
             "aweme_id": "",
-            "type": "video"
+            "type": mediaType.rawValue
         ]
         let request = try makeRequest(settings: settings, values: values)
         let session = cookieFreeSession()
         defer { session.invalidateAndCancel() }
         let (data, response) = try await session.data(for: request)
-        guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
-            throw AweError.failed("接口返回了非成功状态")
+        guard let http = response as? HTTPURLResponse else {
+            throw AweError.failed("解析接口没有返回 HTTP 响应")
         }
-        let object = try JSONSerialization.jsonObject(with: data)
+        guard (200...299).contains(http.statusCode) else {
+            throw AweError.failed("解析接口返回 HTTP \(http.statusCode)")
+        }
+        let object = try responseObject(data)
         let path = settings.profile.responsePath.trimmingCharacters(in: .whitespacesAndNewlines)
         let candidates = path.isEmpty
-            ? extractCommonMedia(from: object, preferredGallery: false)
+            ? extractCommonMedia(from: object, preferredGallery: mediaType == .gallery)
             : value(at: path, in: object)
         let urls = candidates.flatMap { mediaURLs(in: $0) }
         guard !urls.isEmpty else {
@@ -363,11 +375,14 @@ public enum DownloadAPIService {
         let session = cookieFreeSession()
         defer { session.invalidateAndCancel() }
         let (data, response) = try await session.data(for: request)
-        guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
-            throw AweError.failed("自定义 API 请求失败")
+        guard let http = response as? HTTPURLResponse else {
+            throw AweError.failed("自定义解析接口没有返回 HTTP 响应")
+        }
+        guard (200...299).contains(http.statusCode) else {
+            throw AweError.failed("自定义解析接口返回 HTTP \(http.statusCode)")
         }
 
-        let object = try JSONSerialization.jsonObject(with: data)
+        let object = try responseObject(data)
         let path = settings.profile.responsePath.trimmingCharacters(in: .whitespacesAndNewlines)
         let candidates = path.isEmpty
             ? extractCommonMedia(from: object, preferredGallery: post.isGallery)
@@ -456,13 +471,13 @@ public enum DownloadAPIService {
         allowsCookies: Bool,
         fileProgress: @escaping @Sendable (Double) -> Void
     ) async throws -> URL {
-        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<URL, Error>) in
-            let delegate = DownloadProgressDelegate(progress: fileProgress, continuation: continuation)
-            let configuration = allowsCookies ? URLSessionConfiguration.default : cookieFreeConfiguration()
-            let session = URLSession(configuration: configuration, delegate: delegate, delegateQueue: nil)
-            delegate.session = session
-            delegate.task = session.downloadTask(with: request)
-            delegate.task?.resume()
+        let delegate = DownloadProgressDelegate(progress: fileProgress)
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                delegate.start(request: request, allowsCookies: allowsCookies, continuation: continuation)
+            }
+        } onCancel: {
+            delegate.cancel()
         }
     }
 
@@ -483,6 +498,14 @@ public enum DownloadAPIService {
             throw AweError.failed("\(label)必须是有效的 JSON 对象")
         }
         return object
+    }
+
+    private static func responseObject(_ data: Data) throws -> Any {
+        do {
+            return try JSONSerialization.jsonObject(with: data)
+        } catch {
+            throw AweError.failed("解析接口返回的内容不是有效 JSON：\(error.localizedDescription)")
+        }
     }
 
     static func value(at path: String, in object: Any) -> [Any] {
@@ -585,7 +608,7 @@ public enum DownloadAPIService {
         return String(data: data, encoding: .utf8)
     }
 
-    private static func cookieFreeConfiguration() -> URLSessionConfiguration {
+    static func cookieFreeConfiguration() -> URLSessionConfiguration {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.httpCookieStorage = nil
         configuration.httpShouldSetCookies = false
@@ -596,14 +619,43 @@ public enum DownloadAPIService {
 
 private final class DownloadProgressDelegate: NSObject, URLSessionDownloadDelegate, @unchecked Sendable {
     private let progress: @Sendable (Double) -> Void
-    private let continuation: CheckedContinuation<URL, Error>
-    var session: URLSession?
-    var task: URLSessionDownloadTask?
+    private let lock = NSLock()
+    private var continuation: CheckedContinuation<URL, Error>?
+    private var session: URLSession?
+    private var task: URLSessionDownloadTask?
     private var finished = false
+    private var cancelled = false
 
-    init(progress: @escaping @Sendable (Double) -> Void, continuation: CheckedContinuation<URL, Error>) {
+    init(progress: @escaping @Sendable (Double) -> Void) {
         self.progress = progress
+    }
+
+    func start(
+        request: URLRequest,
+        allowsCookies: Bool,
+        continuation: CheckedContinuation<URL, Error>
+    ) {
+        let configuration = allowsCookies ? URLSessionConfiguration.default : DownloadAPIService.cookieFreeConfiguration()
+        let session = URLSession(configuration: configuration, delegate: self, delegateQueue: nil)
+        let task = session.downloadTask(with: request)
+
+        lock.lock()
         self.continuation = continuation
+        self.session = session
+        self.task = task
+        let shouldCancel = cancelled
+        lock.unlock()
+
+        task.resume()
+        if shouldCancel { task.cancel() }
+    }
+
+    func cancel() {
+        lock.lock()
+        cancelled = true
+        let task = self.task
+        lock.unlock()
+        task?.cancel()
     }
 
     func urlSession(
@@ -618,13 +670,9 @@ private final class DownloadProgressDelegate: NSObject, URLSessionDownloadDelega
     }
 
     func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didFinishDownloadingTo location: URL) {
-        guard !finished else { return }
-        finished = true
         if let http = downloadTask.response as? HTTPURLResponse,
            !(200...299).contains(http.statusCode) {
-            continuation.resume(throwing: AweError.failed("下载失败，请稍后重试"))
-            session.finishTasksAndInvalidate()
-            self.session = nil
+            complete(.failure(AweError.failed("媒体服务器返回 HTTP \(http.statusCode)")), session: session)
             return
         }
         let destination = FileManager.default.temporaryDirectory
@@ -633,19 +681,31 @@ private final class DownloadProgressDelegate: NSObject, URLSessionDownloadDelega
         do {
             try FileManager.default.copyItem(at: location, to: destination)
             progress(1)
-            continuation.resume(returning: destination)
+            complete(.success(destination), session: session)
         } catch {
-            continuation.resume(throwing: error)
+            complete(.failure(error), session: session)
         }
-        session.finishTasksAndInvalidate()
-        self.session = nil
     }
 
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
-        guard let error, !finished else { return }
+        guard let error else { return }
+        complete(.failure(error), session: session)
+    }
+
+    private func complete(_ result: Result<URL, Error>, session: URLSession) {
+        lock.lock()
+        guard !finished else {
+            lock.unlock()
+            return
+        }
         finished = true
-        continuation.resume(throwing: error)
-        session.finishTasksAndInvalidate()
+        let continuation = self.continuation
+        self.continuation = nil
+        task = nil
         self.session = nil
+        lock.unlock()
+
+        continuation?.resume(with: result)
+        session.finishTasksAndInvalidate()
     }
 }

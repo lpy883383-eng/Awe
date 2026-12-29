@@ -67,6 +67,21 @@ struct DownloadAPIConfigurationTests {
         ])
     }
 
+    @Test func invalidEndpointAndCookieHeaderAreRejected() throws {
+        var invalidEndpoint = DownloadAPIProfileSettings(
+            profile: DownloadAPIProfile(name: "test", endpoint: "file:///tmp/parse")
+        )
+        #expect(throws: AweError.self) {
+            try DownloadAPIService.makeRequest(settings: invalidEndpoint, values: [:])
+        }
+
+        invalidEndpoint.profile.endpoint = "https://api.example.test/parse"
+        invalidEndpoint.headersJSON = #"{"cOoKiE":"session=must-not-be-sent"}"#
+        #expect(throws: AweError.self) {
+            try DownloadAPIService.makeRequest(settings: invalidEndpoint, values: [:])
+        }
+    }
+
     @Test func cookieHeadersAreRejectedAndEndpointIsNotPersisted() throws {
         let settings = DownloadAPIProfileSettings(
             profile: DownloadAPIProfile(name: "test", endpoint: "https://api.example.test/?token=do-not-persist"),

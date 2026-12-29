@@ -7,7 +7,9 @@ struct DownloadAPIEditor: View {
     @State private var settings: DownloadAPIProfileSettings
     @State private var testing = false
     @State private var testMessage: String?
+    @State private var testSucceeded = false
     @State private var testShareLink = ""
+    @State private var testMediaType: DownloadAPIMediaType = .video
     @State private var testURLs: [URL] = []
     @State private var saveError: String?
     private let onSave: (DownloadAPIProfileSettings) throws -> Void
@@ -83,16 +85,20 @@ struct DownloadAPIEditor: View {
                 }
 
                 Section("解析测试") {
-                    TextField("视频分享链接", text: $testShareLink)
+                    TextField("作品分享链接", text: $testShareLink)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                         .keyboardType(.URL)
+                    Picker("媒体类型", selection: $testMediaType) {
+                        Text("视频").tag(DownloadAPIMediaType.video)
+                        Text("图集").tag(DownloadAPIMediaType.gallery)
+                    }
                     Button(testing ? "解析中…" : "测试解析") { testConnection() }
                         .disabled(testing)
                     if let testMessage {
                         Text(testMessage)
                             .font(.caption)
-                            .foregroundStyle(testURLs.isEmpty ? Color.secondary : Color.green)
+                            .foregroundStyle(testSucceeded ? Color.green : Color.red)
                     }
                     if !testURLs.isEmpty {
                         Text("解析结果")
@@ -131,16 +137,23 @@ struct DownloadAPIEditor: View {
     private func testConnection() {
         testing = true
         testMessage = nil
+        testSucceeded = false
         Task {
             defer { testing = false }
             do {
                 try DownloadAPIProfileStore.validate(settings)
-                let urls = try await DownloadAPIService.testResolve(shareLink: testShareLink, settings: settings)
+                let urls = try await DownloadAPIService.testResolve(
+                    shareLink: testShareLink,
+                    mediaType: testMediaType,
+                    settings: settings
+                )
                 testURLs = urls
                 testMessage = "解析成功，共 \(urls.count) 个媒体地址"
+                testSucceeded = true
             } catch {
                 testURLs = []
                 testMessage = error.localizedDescription
+                testSucceeded = false
             }
         }
     }
