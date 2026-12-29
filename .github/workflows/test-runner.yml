@@ -1,0 +1,21 @@
+name: Test Xcode Runner
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: xcode-27
+    timeout-minutes: 5
+    steps:
+      - name: Check macOS
+        run: sw_vers
+
+      - name: Check Xcode
+        run: xcodebuild -version
+
+      - name: Check SDK
+        run: xcodebuild -showsdks
